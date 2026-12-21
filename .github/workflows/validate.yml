@@ -12,6 +12,7 @@ jobs:
         run: |
           zsh -n bootstrap.zsh
           zsh -n scripts/verify-mac.zsh
+          zsh -n scripts/first-launch.zsh
       - name: Read-only invocation
         run: |
           zsh bootstrap.zsh --help
@@ -21,6 +22,7 @@ jobs:
         run: brew install age gnupg
       - name: Mocked failure-injection checks
         run: |
+          zsh -f tests/test-first-launch.zsh
           zsh tests/test-managed-mac.zsh
           zsh tests/run-mocked.zsh
           zsh tests/test-pass-gpg.zsh

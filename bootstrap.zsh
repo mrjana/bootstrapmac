@@ -7,7 +7,8 @@ usage() {
   print "Use --backup-dir for local gpg-key.age and ssh-keys.age files (AMD default: ~/Downloads/keys-backup)."
   print "Without --apply, print the recovery sequence and exit."
 }
-source "${${(%):-%x}:A:h}/scripts/mac-env.zsh"
+bootstrap_dir="${${(%):-%x}:A:h}"
+source "$bootstrap_dir/scripts/mac-env.zsh"
 apply=false
 dotfiles_branch=main
 profile=""
@@ -53,6 +54,9 @@ print "Selected dotfiles branch: $dotfiles_branch"
 print "Profile: ${profile:-existing selection or legacy username default}"
 if [[ -n "$backup_dir" ]]; then
   print "Local encrypted backups: $backup_dir"
+fi
+if [[ "$profile" == amd ]]; then
+  print "Interactive AMD setup also offers a guided first launch of desktop apps."
 fi
 print "Review the recovery instructions in the selected dotfiles branch README."
 if [[ "$apply" != true ]]; then
@@ -280,6 +284,17 @@ if [[ "$effective_profile" == amd ]] && ! gh auth status --hostname github.com >
   fi
 fi
 if [[ "$effective_profile" == amd ]]; then
+  if [[ -t 0 ]]; then
+    print "First launch opens Ghostty, Warp, Zed, iTerm, Alfred, Ollama and ChatGPT."
+    read -r "answer?Run the guided launch now? [Y/n] "
+    if [[ -z "$answer" || "$answer" == [yY] ]]; then
+      zsh -f "$bootstrap_dir/scripts/first-launch.zsh"
+    else
+      print "Skipped. Run later with zsh -f ${(q)bootstrap_dir}/scripts/first-launch.zsh"
+    fi
+  else
+    print "Noninteractive setup skipped desktop launches."
+  fi
   # Long installs can outlive the agent cache. Compare without displaying key data.
   if ! pass show chezmoi/age-key | cmp -s - "$age_key"; then
     print -u2 "ERROR: could not confirm the local Chezmoi identity against password-store."
