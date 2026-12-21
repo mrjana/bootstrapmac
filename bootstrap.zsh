@@ -3,14 +3,26 @@
 set -euo pipefail
 
 usage() {
-  print "Usage: ./bootstrap.zsh [--apply] [--dotfiles-branch BRANCH]"
+  print "Usage: ./bootstrap.zsh [--apply] [--profile personal|amd|legacy-work] [--backup-dir DIR] [--dotfiles-branch BRANCH]"
+  print "Use --backup-dir for local gpg-key.age and ssh-keys.age files."
   print "Without --apply, print the recovery sequence and exit."
 }
 apply=false
 dotfiles_branch=main
+profile=""
+backup_dir=""
 while (( $# > 0 )); do
   case "$1" in
     --apply) apply=true; shift ;;
+    --profile)
+      (( $# >= 2 )) || { usage >&2; exit 2; }
+      profile="$2"
+      case "$profile" in personal|amd|legacy-work) ;; *) usage >&2; exit 2 ;; esac
+      shift 2 ;;
+    --backup-dir)
+      (( $# >= 2 )) && [[ -n "$2" ]] || { usage >&2; exit 2; }
+      backup_dir="$2"
+      shift 2 ;;
     --dotfiles-branch)
       (( $# >= 2 )) || { usage >&2; exit 2; }
       dotfiles_branch="$2"
@@ -34,6 +46,10 @@ print "Bootstrap steps: developer tools, Homebrew, Codex CLI, recovery keys, pri
 print "password-store/age identity, chezmoi review, then Homebrew and mise packages."
 print "On main, synchronize environment repositories and verify their remote branch heads."
 print "Selected dotfiles branch: $dotfiles_branch"
+print "Profile: ${profile:-existing selection or legacy username default}"
+if [[ -n "$backup_dir" ]]; then
+  print "Local encrypted backups: $backup_dir"
+fi
 print "Review the recovery instructions in the selected dotfiles branch README."
 if [[ "$apply" != true ]]; then
   print "Planning only. Re-run with --apply to make changes."
@@ -84,16 +100,83 @@ ln -sfn "$brew_prefix/bin/gpg" "$HOME/.local/libexec/pass-gpg/gpg2"
 export PATH="$HOME/.local/libexec/pass-gpg:$PATH"
 rehash
 
-if [[ ! -f "$HOME/.ssh/id_personal" ]]; then
-  print -u2 "ERROR: restore ~/.ssh/id_personal from the age-encrypted iCloud backup first."
-  print -u2 "See dotfiles README, 'Restore keys from iCloud Drive'."
-  exit 1
+# Recover missing credentials from local encrypted files. Decrypted data stays
+# in an owner-only temporary directory and is removed on success or failure.
+restore_ssh_keys() (
+  umask 077
+  local encrypted="$1" stage listing metadata entry member key
+  local -a members=()
+  stage=$(mktemp -d) || exit 1
+  trap 'rm -rf "$stage"' EXIT
+  trap 'exit 1' HUP INT TERM
+  age --decrypt "$encrypted" > "$stage/ssh-keys.tar.gz" || exit 1
+  listing=$(/usr/bin/tar -tzf "$stage/ssh-keys.tar.gz") || exit 1
+  metadata=$(/usr/bin/tar -tvzf "$stage/ssh-keys.tar.gz") || exit 1
+  for entry in "${(@f)metadata}"; do
+    [[ "$entry" == -* || "$entry" == d* ]] || {
+      print -u2 "ERROR: SSH backup contains a non-regular key entry."
+      exit 1
+    }
+  done
+  for member in "${(@f)listing}"; do
+    if [[ "$member" == .ssh/ || "$member" == .ssh ]]; then
+      continue
+    fi
+    # The supported archive contains only SSH private/public key filenames.
+    if [[ ! "$member" =~ '^\.ssh/id_[a-zA-Z0-9_-]+(\.pub)?$' ]]; then
+      print -u2 "ERROR: unexpected entry in SSH backup; use an archive of .ssh/id_* keys."
+      exit 1
+    fi
+    members+=("$member")
+  done
+  (( ${#members} > 0 )) || { print -u2 "ERROR: SSH backup contains no keys."; exit 1; }
+  /usr/bin/tar -xkzf "$stage/ssh-keys.tar.gz" -C "$stage" -- "${members[@]}" || exit 1
+  [[ -d "$stage/.ssh" && ! -L "$stage/.ssh" ]] || exit 1
+  for member in "${members[@]}"; do
+    key="$stage/$member"
+    [[ -f "$key" && ! -L "$key" ]] || { print -u2 "ERROR: SSH backup contains a non-regular key entry."; exit 1; }
+  done
+  [[ -s "$stage/.ssh/id_personal" ]] || { print -u2 "ERROR: SSH backup lacks id_personal."; exit 1; }
+  mkdir -p "$HOME/.ssh" || exit 1
+  chmod 700 "$HOME/.ssh" || exit 1
+  for member in "${members[@]}"; do
+    key="$HOME/$member"
+    if [[ ! -e "$key" && ! -L "$key" ]]; then
+      # Stage files are private; no existing key is replaced.
+      install -m 600 "$stage/$member" "$key" || exit 1
+    fi
+  done
+)
+
+restore_gpg_key() (
+  umask 077
+  local encrypted="$1" stage
+  stage=$(mktemp -d) || exit 1
+  trap 'rm -rf "$stage"' EXIT
+  trap 'exit 1' HUP INT TERM
+  age --decrypt "$encrypted" > "$stage/gpg-key" || exit 1
+  [[ -s "$stage/gpg-key" ]] || exit 1
+  gpg --import "$stage/gpg-key" || exit 1
+)
+
+if [[ ! -s "$HOME/.ssh/id_personal" ]]; then
+  if [[ -n "$backup_dir" && -f "$backup_dir/ssh-keys.age" ]]; then
+    print "Restoring missing SSH keys from local encrypted backup..."
+    restore_ssh_keys "$backup_dir/ssh-keys.age"
+  fi
+  [[ -s "$HOME/.ssh/id_personal" ]] || { print -u2 "ERROR: restore ~/.ssh/id_personal or provide --backup-dir containing ssh-keys.age."; exit 1; }
 fi
 chmod 700 "$HOME/.ssh"
 chmod 600 "$HOME/.ssh/id_personal"
 if ! gpg --list-secret-keys --with-colons 2>/dev/null | grep -q '^sec:'; then
-  print -u2 "ERROR: restore your GPG private key from iCloud before continuing."
-  exit 1
+  if [[ -n "$backup_dir" && -f "$backup_dir/gpg-key.age" ]]; then
+    print "Restoring GPG key from local encrypted backup..."
+    restore_gpg_key "$backup_dir/gpg-key.age"
+  fi
+  gpg --list-secret-keys --with-colons 2>/dev/null | grep -q '^sec:' || {
+    print -u2 "ERROR: restore your GPG private key or provide --backup-dir containing gpg-key.age."
+    exit 1
+  }
 fi
 
 # Avoid depending on the chezmoi-managed ~/.ssh/config before chezmoi is applied.
@@ -122,7 +205,16 @@ if [[ ! -s "$age_key" ]]; then
 fi
 chmod 600 "$age_key"
 
-GIT_SSH_COMMAND="ssh -i $HOME/.ssh/id_personal -o IdentitiesOnly=yes" chezmoi init --ssh --branch "$dotfiles_branch" mrjana
+typeset -a profile_args
+profile_args=(--promptDefaults)
+if [[ -n "$profile" ]]; then
+  profile_args=(--prompt --promptChoice "Machine profile=$profile")
+fi
+GIT_SSH_COMMAND="ssh -i $HOME/.ssh/id_personal -o IdentitiesOnly=yes" chezmoi init --ssh --branch "$dotfiles_branch" "${profile_args[@]}" mrjana
+if [[ -n "$profile" ]]; then
+  actual_profile=$(chezmoi execute-template '{{ get . "machine_profile" }}')
+  [[ "$actual_profile" == "$profile" ]] || { print -u2 "ERROR: chezmoi did not persist the selected profile '$profile'."; exit 1; }
+fi
 source_dir="$(chezmoi source-path)"
 actual_branch="$(git -C "$source_dir" branch --show-current)"
 if [[ "$actual_branch" != "$dotfiles_branch" ]]; then

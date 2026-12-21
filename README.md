@@ -6,9 +6,10 @@ configuration. **Review the script before executing it.**
 
 ## Recovery prerequisites
 
-- A macOS account with access to iCloud key backups and the backup age passphrase.
-- Your personal GitHub SSH private key and GPG private key, recovered from age-encrypted
-  iCloud backups. See the private dotfiles README for the restore commands.
+- Your age-encrypted key backups and their passphrase, or previously restored keys.
+- Your personal GitHub SSH private key and GPG private key. Backups can come from
+  a local directory, including files transferred through an approved work-device
+  transfer method. iCloud Drive is optional.
 - Apple command-line developer tools: `xcode-select --install`.
 
 The script installs minimal Homebrew tooling, then *stops with instructions* if keys
@@ -25,14 +26,37 @@ zsh bootstrap.zsh             # review plan, no modifications
 zsh bootstrap.zsh --apply     # staged installation and an approval gate
 ```
 
+### AMD Mac with local encrypted backups
+
+Copy `ssh-keys.age` and `gpg-key.age` into a local directory using a permitted
+transfer method. `ssh-keys.age` must contain an age-encrypted gzip tar archive
+of `.ssh/id_*` key files with `.ssh/id_personal` present. Include `.ssh/id_amd`
+and its public key if available. `gpg-key.age` contains an encrypted GPG secret
+key export. Keep the backups encrypted during transfer.
+
+```zsh
+zsh bootstrap.zsh --profile amd --backup-dir "$HOME/Downloads/keys-backup"
+zsh bootstrap.zsh --apply --profile amd --backup-dir "$HOME/Downloads/keys-backup"
+```
+
+The script prompts for the age passphrase locally when recovery is needed. It
+restores missing keys without replacing existing SSH keys, then obtains the
+Chezmoi age identity from password-store as usual. Already restored personal SSH
+and GPG credentials are reused on subsequent runs. The AMD profile is saved in
+Chezmoi's local configuration and remains active on later `env-sync` runs.
+
+Available profiles are `amd`, `personal`, and `legacy-work`. With no explicit
+profile, the existing configuration is preserved, or the legacy username
+rule is used on first initialization.
+
 The apply command (use `--dotfiles-branch <branch>` to test an unmerged review branch):
 1. Installs Homebrew if necessary (asks for permission).
 2. Installs and verifies Codex CLI before private credentials are needed. Open a separate terminal and run `codex` to sign in when desired.
 3. Installs age, GPG, pass, git, gh and chezmoi.
-4. Verifies restored SSH/GPG keys and private GitHub repository access.
+4. Restores missing SSH/GPG keys from `--backup-dir` if provided, then verifies private GitHub repository access.
 5. Clones password-store using a direct GitHub SSH URL if absent.
 6. Restores the Chezmoi age identity from pass with restrictive permissions.
-7. Initializes Chezmoi via SSH, shows a path-only `chezmoi status`, and requests approval; review sensitive diffs locally.
+7. Initializes Chezmoi via SSH, persists the selected profile, shows a path-only `chezmoi status`, and requests approval; review sensitive diffs locally.
 8. Applies the approved dotfiles and hooks, then runs the installed `env-sync`
    to synchronize the environment repositories and reapply chezmoi.
 9. Installs mise runtimes, runs `chezmoi doctor`, and runs `env-sync --check`
@@ -57,11 +81,12 @@ and package/runtime state but cannot independently certify personal application 
 - Chezmoi's approved application phase installs programs and changes user preferences.
 - GitHub authentication and GPG decryption require interactive owner involvement.
 - Do not pass recovered keys or tokens into AI tools, logs or GitHub Actions.
-- The script is resumable, but on-machine testing is required before declaring it
-  fully idempotent. The GitHub Actions job covers syntax and planning mode only.
-- For a personal machine, choose an account name other than `jradhakr`, or adjust
-  the work-account conditional in dotfiles before applying; the legacy dotfiles
-  currently use this username to distinguish corporate configuration.
+- The script is resumable. Automated tests cover planning, injected failures,
+  profile selection and local encrypted recovery. A fresh managed Mac still
+  requires on-machine validation.
+- Use `--profile amd` on an AMD device regardless of the macOS username. The
+  profile selects work-oriented dotfiles and identity; it does not alter macOS
+  management profiles.
 
 ### password-store GPG selection
 

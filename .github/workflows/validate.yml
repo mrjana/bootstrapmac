@@ -17,10 +17,13 @@ jobs:
           zsh bootstrap.zsh --help
           zsh bootstrap.zsh
           zsh bootstrap.zsh --dotfiles-branch codex/mac-bootstrap-safety-20261114
+      - name: Install age for encrypted backup fixtures
+        run: brew install age
       - name: Mocked failure-injection checks
         run: |
           zsh tests/run-mocked.zsh
           zsh tests/test-pass-gpg.zsh
+          zsh tests/test-local-recovery.zsh
       - name: Check critical safety invariants
         run: |
           grep -q 'set -euo pipefail' bootstrap.zsh

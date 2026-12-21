@@ -46,7 +46,14 @@ if command -v chezmoi >/dev/null 2>&1 && command -v brew >/dev/null 2>&1; then
   if [[ -n "$source_dir" && -f "$source_dir/Brewfile" ]]; then
     check "Brewfile requirements" brew bundle check --file="$source_dir/Brewfile"
     print "For missing package details: brew bundle check --file=\"$source_dir/Brewfile\" --verbose"
-    if [[ "$(id -un)" != jradhakr ]]; then
+    profile=$(chezmoi execute-template '{{ includeTemplate "machine-profile" . }}' 2>/dev/null)
+    if [[ -z "$profile" ]]; then
+      print -u2 "FAIL: unable to resolve machine profile"
+      (( failures += 1 ))
+    else
+      print "Machine profile: $profile"
+    fi
+    if [[ "$profile" == personal ]]; then
       check "Personal Brewfile exists" test -f "$source_dir/Brewfile.personal"
       check "Personal Brewfile requirements" brew bundle check --file="$source_dir/Brewfile.personal"
     fi

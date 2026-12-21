@@ -25,12 +25,18 @@ run_case() {
   mkdir -p "$home/.ssh" "$home/mockbin"
   create_sync_mock "$home"
   print 'synthetic-key-do-not-use' > "$home/.ssh/id_personal"
+  if [[ "$scenario" == amd-recovery || "$scenario" == backup-failure ]]; then
+    mkdir -p "$home/local backups"
+    /usr/bin/tar -C "$home" -czf "$home/local backups/ssh-keys.age" .ssh/id_personal
+    print 'synthetic-gpg-key' > "$home/local backups/gpg-key.age"
+    rm "$home/.ssh/id_personal"
+  fi
   local trace="$home/trace"
   : > "$trace"
   local result=0
   local reply=n
   case "$scenario" in
-    apply-failure|missing-sync|sync-failure|mise-failure|doctor-failure|check-failure|review-branch) reply=y ;;
+    apply-failure|missing-sync|sync-failure|mise-failure|doctor-failure|check-failure|review-branch|amd-recovery|backup-failure|profile-failure) reply=y ;;
   esac
   printf 'y\n%s\n' "$reply" | HOME="$home" PATH="$home/mockbin:$PATH" BOOTSTRAP_TEST_SCENARIO="$scenario" BOOTSTRAP_TEST_TRACE="$trace" \
     zsh -c '
@@ -53,9 +59,21 @@ run_case() {
         fi
         return 0
       }
+      function age() {
+        print "age:$*" >> "$BOOTSTRAP_TEST_TRACE"
+        [[ "$BOOTSTRAP_TEST_SCENARIO" == backup-failure ]] && return 1
+        [[ "$1" == --decrypt ]] && cat "$2"
+      }
       function gpg() {
-        print "gpg:$*" >> "$BOOTSTRAP_TEST_TRACE"
+        print "gpg:$1" >> "$BOOTSTRAP_TEST_TRACE"
         [[ "$BOOTSTRAP_TEST_SCENARIO" == "gpg-failure" ]] && return 1
+        if [[ "$BOOTSTRAP_TEST_SCENARIO" == amd-recovery ]]; then
+          if [[ "$1" == --import ]]; then
+            touch "$HOME/gpg-imported"
+            return 0
+          fi
+          [[ -f "$HOME/gpg-imported" ]] || return 1
+        fi
         print "sec:synthetic"
       }
       function git() {
@@ -80,6 +98,10 @@ run_case() {
       function chezmoi() {
         print "chezmoi:$*" >> "$BOOTSTRAP_TEST_TRACE"
         if [[ "$BOOTSTRAP_TEST_SCENARIO" == "diff-failure" && "$1" == "status" ]]; then return 1; fi
+        if [[ "$1" == execute-template ]]; then
+          if [[ "$BOOTSTRAP_TEST_SCENARIO" == profile-failure ]]; then print personal; else print amd; fi
+          return 0
+        fi
         if [[ "$1" == apply ]]; then
           [[ "$BOOTSTRAP_TEST_SCENARIO" == apply-failure ]] && return 1
           if [[ "$BOOTSTRAP_TEST_SCENARIO" != missing-sync ]]; then
@@ -96,6 +118,10 @@ run_case() {
       }
       if [[ "$BOOTSTRAP_TEST_SCENARIO" == review-branch ]]; then
         source ./bootstrap.zsh --apply --dotfiles-branch review
+      elif [[ "$BOOTSTRAP_TEST_SCENARIO" == amd-recovery || "$BOOTSTRAP_TEST_SCENARIO" == backup-failure ]]; then
+        source ./bootstrap.zsh --apply --profile amd --backup-dir "$HOME/local backups"
+      elif [[ "$BOOTSTRAP_TEST_SCENARIO" == profile-failure ]]; then
+        source ./bootstrap.zsh --apply --profile amd
       else
         source ./bootstrap.zsh --apply
       fi
@@ -109,7 +135,7 @@ run_case() {
     print "PASS: $scenario (rc=$result)"
   fi
   case "$scenario" in
-    mise-failure|doctor-failure|check-failure|review-branch)
+    mise-failure|doctor-failure|check-failure|review-branch|amd-recovery)
       if ! grep -qx 'mise:install' "$trace"; then
         print -u2 "FAIL: $scenario did not attempt runtime installation"
         (( failures += 1 ))
@@ -121,7 +147,7 @@ run_case() {
       fi ;;
   esac
   case "$scenario" in
-    sync-failure|mise-failure|doctor-failure|check-failure)
+    sync-failure|mise-failure|doctor-failure|check-failure|amd-recovery)
       if ! grep -qx 'env-sync:' "$trace"; then
         print -u2 "FAIL: $scenario did not attempt env-sync"
         (( failures += 1 ))
@@ -132,7 +158,7 @@ run_case() {
         (( failures += 1 ))
       fi ;;
   esac
-  if [[ "$scenario" == check-failure ]]; then
+  if [[ "$scenario" == check-failure || "$scenario" == amd-recovery ]]; then
     if ! grep -qx 'env-sync:--check' "$trace"; then
       print -u2 "FAIL: check-failure did not attempt verification"
       (( failures += 1 ))
@@ -151,6 +177,17 @@ run_case() {
   fi
   if [[ "$expected" == failure ]] && grep -q 'Bootstrap completed' "$home/output"; then
     print -u2 "FAIL: $scenario reported success despite an injected failure"
+    (( failures += 1 ))
+  fi
+  if [[ "$scenario" == amd-recovery ]]; then
+    if ! grep -q '^chezmoi:init .*--promptChoice Machine profile=amd' "$trace" ||
+       [[ ! -s "$home/.ssh/id_personal" || ! -f "$home/gpg-imported" ]]; then
+      print -u2 "FAIL: AMD selection or local key recovery did not complete"
+      (( failures += 1 ))
+    fi
+  fi
+  if [[ "$scenario" == profile-failure || "$scenario" == backup-failure ]] && grep -q '^chezmoi:apply' "$trace"; then
+    print -u2 "FAIL: $scenario continued to apply"
     (( failures += 1 ))
   fi
   # No secret or the synthetic token should appear in output.
@@ -173,6 +210,9 @@ run_case doctor-failure failure
 run_case check-failure failure
 run_case user-declines success
 run_case review-branch success
+run_case amd-recovery success
+run_case backup-failure failure
+run_case profile-failure failure
 
 
 # Happy path, then repeat against the same isolated home. The second execution
