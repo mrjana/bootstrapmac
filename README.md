@@ -65,15 +65,23 @@ Chezmoi identity. A mismatch stops setup without replacing that file.
 
 ### First launch on an AMD Mac
 
-After installation, interactive AMD setup offers to open Ghostty, Warp, Zed,
-iTerm, Alfred, Ollama and ChatGPT in sequence. Press Return to start. Leave
-each app open during the check. The script prefers ChatGPT in `~/Applications`
-and skips apps that already finished launching. Planning, piped input and
-the read-only verifier never launch apps. To repeat just this step, run
+Interactive AMD setup offers to open the desktop apps in your Chezmoi
+`Brewfile`. Press Return to start. The standalone script also includes
+`Brewfile.personal` on the personal profile. Homebrew evaluates the manifests
+so conditional entries are respected. Preview the paths without opening apps,
+or run the guided launch directly.
 
 ```zsh
+zsh -f ~/bootstrapmac/scripts/first-launch.zsh --list
 zsh -f ~/bootstrapmac/scripts/first-launch.zsh
 ```
+
+Discovery uses cask app targets, package receipts and bundle IDs, then
+`mas list --json` to locate App Store apps by name. It prefers matching
+per-user installations, skips duplicate paths and reports casks without a
+discoverable GUI. Command-line tools and editor extensions have no desktop
+launch step. Leave apps open during the check. Already-running apps that
+have finished launching are skipped.
 
 For each closed app the script asks Gatekeeper to assess the cached Homebrew
 disk image when available, checks the app signature and Gatekeeper decision,
