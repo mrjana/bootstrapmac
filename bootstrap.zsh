@@ -32,6 +32,7 @@ arch="$(uname -m)"
 
 print "Bootstrap steps: developer tools, Homebrew, Codex CLI, recovery keys, private GitHub repos,"
 print "password-store/age identity, chezmoi review, then Homebrew and mise packages."
+print "On main, synchronize environment repositories and verify their remote branch heads."
 print "Selected dotfiles branch: $dotfiles_branch"
 print "Review the recovery instructions in the selected dotfiles branch README."
 if [[ "$apply" != true ]]; then
@@ -137,7 +138,20 @@ read -r "answer?Have you reviewed the proposed files and hooks locally and appro
 [[ "$answer" == [yY] ]] || { print "Changes not applied."; exit 0; }
 chezmoi apply
 
+# env-sync is managed by dotfiles and may not be on this shell's PATH yet.
+# Review branches intentionally remain on the selected branch instead of main.
+if [[ "$dotfiles_branch" == main ]]; then
+  env_sync="$HOME/.local/bin/env-sync"
+  [[ -x "$env_sync" ]] || { print -u2 "ERROR: env-sync is missing. Update dotfiles and rerun bootstrap."; exit 1; }
+  "$env_sync"
+else
+  print "Skipping env-sync for review branch '$dotfiles_branch' (env-sync requires main)."
+fi
+
 # Runtime installation is separate from installing the mise executable.
 mise install
 chezmoi doctor
+if [[ "$dotfiles_branch" == main ]]; then
+  "$env_sync" --check
+fi
 print "Bootstrap completed. Confirm: brew bundle check --file=$(chezmoi source-path)/Brewfile"

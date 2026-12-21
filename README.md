@@ -33,7 +33,15 @@ The apply command (use `--dotfiles-branch <branch>` to test an unmerged review b
 5. Clones password-store using a direct GitHub SSH URL if absent.
 6. Restores the Chezmoi age identity from pass with restrictive permissions.
 7. Initializes Chezmoi via SSH, shows a path-only `chezmoi status`, and requests approval; review sensitive diffs locally.
-8. Applies dotfiles/hooks, installs mise runtimes and runs `chezmoi doctor`.
+8. Applies the approved dotfiles and hooks, then runs the installed `env-sync`
+   to synchronize the environment repositories and reapply chezmoi.
+9. Installs mise runtimes, runs `chezmoi doctor`, and runs `env-sync --check`
+   to verify the repositories against their live remote branches before reporting success.
+
+Both sync commands are required to succeed for a normal `main` bootstrap. If a
+repository or configuration step fails, resolve the reported problem and rerun the
+bootstrap. When testing with `--dotfiles-branch <branch>` other than `main`, both
+sync commands are skipped so the selected review branch is preserved.
 
 ```zsh
 zsh scripts/verify-mac.zsh
