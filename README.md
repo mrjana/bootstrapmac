@@ -13,7 +13,7 @@ configuration. **Review the script before executing it.**
 - Apple command-line developer tools: `xcode-select --install`.
 
 The script installs minimal Homebrew tooling, then *stops with instructions* if keys
-or private-repository access are unavailable. It does not request or print secrets.
+or private-repository access are unavailable. Enter secrets only in local tool prompts. The script never prints them.
 
 ## Usage
 
@@ -28,16 +28,40 @@ zsh bootstrap.zsh --apply     # staged installation and an approval gate
 
 ### AMD Mac with local encrypted backups
 
-Copy `ssh-keys.age` and `gpg-key.age` into a local directory using a permitted
-transfer method. `ssh-keys.age` must contain an age-encrypted gzip tar archive
-of `.ssh/id_*` key files with `.ssh/id_personal` present. Include `.ssh/id_amd`
-and its public key if available. `gpg-key.age` contains an encrypted GPG secret
-key export. Keep the backups encrypted during transfer.
+Use Terminal and the full checkout above. Put `ssh-keys.age` and `gpg-key.age`
+in `~/Downloads/keys-backup` using an approved transfer method. For another
+location, add `--backup-dir "/path/to/backups"`. Keep the files encrypted.
 
 ```zsh
-zsh bootstrap.zsh --profile amd --backup-dir "$HOME/Downloads/keys-backup"
-zsh bootstrap.zsh --apply --profile amd --backup-dir "$HOME/Downloads/keys-backup"
+cd ~/bootstrapmac
+zsh bootstrap.zsh --profile amd
+zsh bootstrap.zsh --apply --profile amd
+zsh scripts/verify-mac.zsh
 ```
+
+The SSH backup is an age-encrypted gzip tar archive of `.ssh/id_*` files.
+Include `.ssh/id_personal`. Both GitHub hostnames use this key for the same
+account, including AMD work. The GPG backup is an age-encrypted secret key
+export. SSH can cache a newly unlocked key in the existing agent for one hour.
+
+On a managed Mac, install the approved ChatGPT desktop app in
+`~/Applications` first if available. Bootstrap and verification prefer its
+bundled Codex CLI. Otherwise the existing CLI or Homebrew cask must start
+successfully. If macOS blocks that cask, install the approved app with the
+bundled CLI and rerun. Keep Gatekeeper enabled.
+
+The AMD setup reuses existing Chrome, VS Code and Creator Studio editions
+of Keynote, Numbers and Pages in `/Applications`. It checks each executable
+separately. Missing apps stay in the installation plan. VS Code extensions
+use the system certificate store. Browserpass is installed explicitly when
+listed in the Brewfile. These Bundle exclusions apply only to the bootstrap
+and verifier processes. Use the verifier above for the managed Mac.
+
+Expect local installation approvals, key unlocks and a Chezmoi review.
+If GitHub CLI needs authentication, the script offers browser sign-in without
+uploading a key. Skipping it leaves the verifier's GitHub CLI check pending.
+A final local comparison confirms that password-store decrypts the saved
+Chezmoi identity. A mismatch stops setup without replacing that file.
 
 The script prompts for the age passphrase locally when recovery is needed. It
 restores missing keys without replacing existing SSH keys, then obtains the
@@ -51,7 +75,7 @@ rule is used on first initialization.
 
 The apply command (use `--dotfiles-branch <branch>` to test an unmerged review branch):
 1. Installs Homebrew if necessary (asks for permission).
-2. Installs and verifies Codex CLI before private credentials are needed. Open a separate terminal and run `codex` to sign in when desired.
+2. Finds or installs and verifies Codex CLI before private credentials are needed. Open a separate terminal and run `codex` to sign in when desired.
 3. Installs age, GPG, pass, git, gh and chezmoi.
 4. Restores missing SSH/GPG keys from `--backup-dir` if provided, then verifies private GitHub repository access.
 5. Clones password-store using a direct GitHub SSH URL if absent.
@@ -101,6 +125,6 @@ recovery. Other shell callers should explicitly prepend this directory to PATH.
 After applying both review branches, run `zsh scripts/verify-mac.zsh` from
 bootstrapmac. A failed noninteractive decrypt can also mean the agent needs
 interactive unlocking; it does not alone prove a missing key. Never print the
-age entry or run secret-bearing commands with shell tracing. Diagnose package
+age entry or run secret-bearing commands with shell tracing. On unmanaged machines, diagnose package
 requirements with `brew bundle check --file="$(chezmoi source-path)/Brewfile" --verbose`
 and repeat for `Brewfile.personal` on a personal account.

@@ -20,6 +20,8 @@ brew_prefix=/usr/local
 export PATH="$brew_prefix/bin:$brew_prefix/sbin:$PATH"
 # Do not create or repair the link here: verification must detect bad deployment.
 export PATH="$HOME/.local/libexec/pass-gpg:$PATH"
+source "${0:A:h}/mac-env.zsh" || exit 1
+configure_codex
 check "Managed gpg2 targets Homebrew GPG" zsh -c '[[ -x "$1/bin/gpg" && -L "$HOME/.local/libexec/pass-gpg/gpg2" && "$(readlink "$HOME/.local/libexec/pass-gpg/gpg2")" == "$1/bin/gpg" && "$(command -v gpg2)" == "$HOME/.local/libexec/pass-gpg/gpg2" ]]' -- "$brew_prefix"
 check "Homebrew GPG starts" "$brew_prefix/bin/gpg" --version
 for cmd in brew codex git gh chezmoi age gpg pass mise zsh; do
@@ -44,8 +46,6 @@ if command -v chezmoi >/dev/null 2>&1 && command -v brew >/dev/null 2>&1; then
   check "Chezmoi review branch" zsh -c '[[ "$(git -C "$1" branch --show-current)" == "$2" ]]' -- "$source_dir" "$expected_branch"
   check "Brewfile exists" test -f "$source_dir/Brewfile"
   if [[ -n "$source_dir" && -f "$source_dir/Brewfile" ]]; then
-    check "Brewfile requirements" brew bundle check --file="$source_dir/Brewfile"
-    print "For missing package details: brew bundle check --file=\"$source_dir/Brewfile\" --verbose"
     profile=$(chezmoi execute-template '{{ includeTemplate "machine-profile" . }}' 2>/dev/null)
     if [[ -z "$profile" ]]; then
       print -u2 "FAIL: unable to resolve machine profile"
@@ -53,6 +53,10 @@ if command -v chezmoi >/dev/null 2>&1 && command -v brew >/dev/null 2>&1; then
     else
       print "Machine profile: $profile"
     fi
+    if [[ "$profile" == amd ]]; then
+      configure_amd_apps /Applications
+    fi
+    check "Brewfile requirements" brew bundle check --file="$source_dir/Brewfile"
     if [[ "$profile" == personal ]]; then
       check "Personal Brewfile exists" test -f "$source_dir/Brewfile.personal"
       check "Personal Brewfile requirements" brew bundle check --file="$source_dir/Brewfile.personal"

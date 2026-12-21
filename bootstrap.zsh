@@ -4,9 +4,10 @@ set -euo pipefail
 
 usage() {
   print "Usage: ./bootstrap.zsh [--apply] [--profile personal|amd|legacy-work] [--backup-dir DIR] [--dotfiles-branch BRANCH]"
-  print "Use --backup-dir for local gpg-key.age and ssh-keys.age files."
+  print "Use --backup-dir for local gpg-key.age and ssh-keys.age files (AMD default: ~/Downloads/keys-backup)."
   print "Without --apply, print the recovery sequence and exit."
 }
+source "${${(%):-%x}:A:h}/scripts/mac-env.zsh"
 apply=false
 dotfiles_branch=main
 profile=""
@@ -42,6 +43,9 @@ fi
 arch="$(uname -m)"
 [[ "$arch" == arm64 || "$arch" == x86_64 ]] || { print -u2 "ERROR: unsupported architecture: $arch"; exit 1; }
 
+if [[ "$profile" == amd && -z "$backup_dir" && -d "$HOME/Downloads/keys-backup" ]]; then
+  backup_dir="$HOME/Downloads/keys-backup"
+fi
 print "Bootstrap steps: developer tools, Homebrew, Codex CLI, recovery keys, private GitHub repos,"
 print "password-store/age identity, chezmoi review, then Homebrew and mise packages."
 print "On main, synchronize environment repositories and verify their remote branch heads."
@@ -77,6 +81,11 @@ fi
 [[ -x "$brew_prefix/bin/brew" ]] || { print -u2 "ERROR: Homebrew not found"; exit 1; }
 eval "$("$brew_prefix/bin/brew" shellenv)"
 
+configure_codex
+if [[ -t 0 ]]; then
+  export GPG_TTY="$(tty)"
+fi
+
 # Stage 0: get the local AI troubleshooting agent available before private
 # credentials or dotfiles are required. Never launch it automatically.
 if ! command -v codex >/dev/null 2>&1; then
@@ -84,7 +93,7 @@ if ! command -v codex >/dev/null 2>&1; then
   brew install --cask codex
 fi
 if ! command -v codex >/dev/null 2>&1 || ! codex --version >/dev/null 2>&1; then
-  print -u2 "ERROR: Codex CLI is not usable after installation."
+  print -u2 "ERROR: Codex CLI did not start. Check macOS approval or install ChatGPT with its bundled CLI and retry."
   exit 1
 fi
 print "Codex CLI is ready. Run 'codex' in a separate terminal to sign in and diagnose setup failures."
@@ -179,15 +188,21 @@ if ! gpg --list-secret-keys --with-colons 2>/dev/null | grep -q '^sec:'; then
   }
 fi
 
+bootstrap_ssh="ssh -i ${(q)HOME}/.ssh/id_personal -o IdentitiesOnly=yes"
+# Reuse the same identity for the private clones and subsequent env-sync.
+# Cache an unlocked SSH key in the existing agent for at most one hour.
+if [[ "$profile" == amd ]]; then
+  bootstrap_ssh+=" -o AddKeysToAgent=1h"
+fi
 # Avoid depending on the chezmoi-managed ~/.ssh/config before chezmoi is applied.
-if ! GIT_SSH_COMMAND="ssh -i $HOME/.ssh/id_personal -o IdentitiesOnly=yes" \
+if ! GIT_SSH_COMMAND="$bootstrap_ssh" \
     git ls-remote git@github.com:mrjana/dotfiles.git HEAD >/dev/null; then
   print -u2 "ERROR: GitHub SSH authentication for mrjana/dotfiles failed."
   exit 1
 fi
 
 if [[ ! -d "$HOME/.password-store/.git" ]]; then
-  GIT_SSH_COMMAND="ssh -i $HOME/.ssh/id_personal -o IdentitiesOnly=yes" \
+  GIT_SSH_COMMAND="$bootstrap_ssh" \
     git clone git@github.com:mrjana/password-store.git "$HOME/.password-store"
 fi
 
@@ -210,10 +225,11 @@ profile_args=(--promptDefaults)
 if [[ -n "$profile" ]]; then
   profile_args=(--prompt --promptChoice "Machine profile=$profile")
 fi
-GIT_SSH_COMMAND="ssh -i $HOME/.ssh/id_personal -o IdentitiesOnly=yes" chezmoi init --ssh --branch "$dotfiles_branch" "${profile_args[@]}" mrjana
-if [[ -n "$profile" ]]; then
-  actual_profile=$(chezmoi execute-template '{{ get . "machine_profile" }}')
-  [[ "$actual_profile" == "$profile" ]] || { print -u2 "ERROR: chezmoi did not persist the selected profile '$profile'."; exit 1; }
+GIT_SSH_COMMAND="$bootstrap_ssh" chezmoi init --ssh --branch "$dotfiles_branch" "${profile_args[@]}" mrjana
+effective_profile=$(chezmoi execute-template '{{ get . "machine_profile" }}')
+if [[ -n "$profile" && "$effective_profile" != "$profile" ]]; then
+  print -u2 "ERROR: chezmoi did not persist the selected profile '$profile'."
+  exit 1
 fi
 source_dir="$(chezmoi source-path)"
 actual_branch="$(git -C "$source_dir" branch --show-current)"
@@ -228,6 +244,14 @@ print "Review the proposed changes; hooks may install software or change macOS s
 chezmoi status
 read -r "answer?Have you reviewed the proposed files and hooks locally and approve overwrites, installations and preference changes? [y/N] "
 [[ "$answer" == [yY] ]] || { print "Changes not applied."; exit 0; }
+if [[ "$effective_profile" == amd ]]; then
+  configure_amd_apps /Applications
+  # Install the explicit third-party formula before Bundle processes the tap.
+  if grep -q '^brew "amar1729/formulae/browserpass"' "$source_dir/Brewfile" && ! brew list --formula browserpass >/dev/null 2>&1; then
+    brew tap amar1729/formulae
+    brew install amar1729/formulae/browserpass
+  fi
+fi
 chezmoi apply
 
 # env-sync is managed by dotfiles and may not be on this shell's PATH yet.
@@ -246,4 +270,20 @@ chezmoi doctor
 if [[ "$dotfiles_branch" == main ]]; then
   "$env_sync" --check
 fi
-print "Bootstrap completed. Confirm: brew bundle check --file=$(chezmoi source-path)/Brewfile"
+if [[ "$effective_profile" == amd ]] && ! gh auth status --hostname github.com >/dev/null 2>&1; then
+  read -r "answer?Sign in to GitHub CLI in your browser now, without uploading an SSH key? [Y/n] "
+  if [[ -z "$answer" || "$answer" == [yY] ]]; then
+    gh auth login --hostname github.com --git-protocol ssh --skip-ssh-key --web
+    gh auth status --hostname github.com >/dev/null 2>&1
+  else
+    print "GitHub CLI sign-in skipped. SSH access is independent."
+  fi
+fi
+if [[ "$effective_profile" == amd ]]; then
+  # Long installs can outlive the agent cache. Compare without displaying key data.
+  if ! pass show chezmoi/age-key | cmp -s - "$age_key"; then
+    print -u2 "ERROR: could not confirm the local Chezmoi identity against password-store."
+    exit 1
+  fi
+fi
+print "Bootstrap completed. Verify with zsh ~/bootstrapmac/scripts/verify-mac.zsh"

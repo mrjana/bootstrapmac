@@ -18,9 +18,10 @@ jobs:
           zsh bootstrap.zsh
           zsh bootstrap.zsh --dotfiles-branch codex/mac-bootstrap-safety-20261114
       - name: Install age for encrypted backup fixtures
-        run: brew install age
+        run: brew install age gnupg
       - name: Mocked failure-injection checks
         run: |
+          zsh tests/test-managed-mac.zsh
           zsh tests/run-mocked.zsh
           zsh tests/test-pass-gpg.zsh
           zsh tests/test-local-recovery.zsh

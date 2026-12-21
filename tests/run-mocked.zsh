@@ -24,12 +24,19 @@ run_case() {
   local home="$runner/$scenario"
   mkdir -p "$home/.ssh" "$home/mockbin"
   create_sync_mock "$home"
+  print '#!/bin/sh' > "$home/mockbin/codex"
+  chmod +x "$home/mockbin/codex"
+  print 'brew "amar1729/formulae/browserpass"' > "$home/Brewfile"
   print 'synthetic-key-do-not-use' > "$home/.ssh/id_personal"
   if [[ "$scenario" == amd-recovery || "$scenario" == backup-failure ]]; then
     mkdir -p "$home/local backups"
     /usr/bin/tar -C "$home" -czf "$home/local backups/ssh-keys.age" .ssh/id_personal
     print 'synthetic-gpg-key' > "$home/local backups/gpg-key.age"
     rm "$home/.ssh/id_personal"
+    if [[ "$scenario" == amd-recovery ]]; then
+      mkdir -p "$home/Downloads"
+      mv "$home/local backups" "$home/Downloads/keys-backup"
+    fi
   fi
   local trace="$home/trace"
   : > "$trace"
@@ -38,7 +45,7 @@ run_case() {
   case "$scenario" in
     apply-failure|missing-sync|sync-failure|mise-failure|doctor-failure|check-failure|review-branch|amd-recovery|backup-failure|profile-failure) reply=y ;;
   esac
-  printf 'y\n%s\n' "$reply" | HOME="$home" PATH="$home/mockbin:$PATH" BOOTSTRAP_TEST_SCENARIO="$scenario" BOOTSTRAP_TEST_TRACE="$trace" \
+  printf 'y\n%s\ny\n' "$reply" | HOME="$home" PATH="$home/mockbin:$PATH" BOOTSTRAP_TEST_SCENARIO="$scenario" BOOTSTRAP_TEST_TRACE="$trace" \
     zsh -c '
       # All functions run within this test subshell. Actual brew shellenv is
       # invoked by bootstrap using an absolute path; it is read-only.
@@ -51,13 +58,18 @@ run_case() {
       function xcode-select() { return 0; }
       function brew() {
         print "brew:$*" >> "$BOOTSTRAP_TEST_TRACE"
-        [[ "$BOOTSTRAP_TEST_SCENARIO" == "brew-failure" ]] && return 1
+        [[ "$BOOTSTRAP_TEST_SCENARIO" == "brew-failure" || "$*" == "list --formula browserpass" ]] && return 1
         if [[ "$*" == "install --cask codex" ]]; then
           [[ "$BOOTSTRAP_TEST_SCENARIO" == "codex-install-failure" ]] && return 1
           printf "#!/bin/sh\necho codex-test-version\n" > "$HOME/mockbin/codex"
           chmod +x "$HOME/mockbin/codex"
         fi
         return 0
+      }
+      function gh() {
+        print "gh:$*" >> "$BOOTSTRAP_TEST_TRACE"
+        if [[ "$2" == login ]]; then touch "$HOME/gh-login"; fi
+        [[ -f "$HOME/gh-login" ]]
       }
       function age() {
         print "age:$*" >> "$BOOTSTRAP_TEST_TRACE"
@@ -98,8 +110,9 @@ run_case() {
       function chezmoi() {
         print "chezmoi:$*" >> "$BOOTSTRAP_TEST_TRACE"
         if [[ "$BOOTSTRAP_TEST_SCENARIO" == "diff-failure" && "$1" == "status" ]]; then return 1; fi
+        if [[ "$1" == source-path ]]; then print "$HOME"; return 0; fi
         if [[ "$1" == execute-template ]]; then
-          if [[ "$BOOTSTRAP_TEST_SCENARIO" == profile-failure ]]; then print personal; else print amd; fi
+          if [[ "$BOOTSTRAP_TEST_SCENARIO" == amd-recovery ]]; then print amd; else print personal; fi
           return 0
         fi
         if [[ "$1" == apply ]]; then
@@ -118,9 +131,9 @@ run_case() {
       }
       if [[ "$BOOTSTRAP_TEST_SCENARIO" == review-branch ]]; then
         source ./bootstrap.zsh --apply --dotfiles-branch review
-      elif [[ "$BOOTSTRAP_TEST_SCENARIO" == amd-recovery || "$BOOTSTRAP_TEST_SCENARIO" == backup-failure ]]; then
+      elif [[ "$BOOTSTRAP_TEST_SCENARIO" == backup-failure ]]; then
         source ./bootstrap.zsh --apply --profile amd --backup-dir "$HOME/local backups"
-      elif [[ "$BOOTSTRAP_TEST_SCENARIO" == profile-failure ]]; then
+      elif [[ "$BOOTSTRAP_TEST_SCENARIO" == profile-failure || "$BOOTSTRAP_TEST_SCENARIO" == amd-recovery ]]; then
         source ./bootstrap.zsh --apply --profile amd
       else
         source ./bootstrap.zsh --apply
@@ -180,6 +193,9 @@ run_case() {
     (( failures += 1 ))
   fi
   if [[ "$scenario" == amd-recovery ]]; then
+    grep -qx "brew:install amar1729/formulae/browserpass" "$trace" || (( failures += 1 ))
+    grep -qx "gh:auth login --hostname github.com --git-protocol ssh --skip-ssh-key --web" "$trace" || (( failures += 1 ))
+    [[ "$(grep -c "^pass:show chezmoi/age-key" "$trace")" == 2 ]] || (( failures += 1 ))
     if ! grep -q '^chezmoi:init .*--promptChoice Machine profile=amd' "$trace" ||
        [[ ! -s "$home/.ssh/id_personal" || ! -f "$home/gpg-imported" ]]; then
       print -u2 "FAIL: AMD selection or local key recovery did not complete"
