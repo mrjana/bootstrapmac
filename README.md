@@ -63,6 +63,35 @@ uploading a key. Skipping it leaves the verifier's GitHub CLI check pending.
 A final local comparison confirms that password-store decrypts the saved
 Chezmoi identity. A mismatch stops setup without replacing that file.
 
+### First launch on an AMD Mac
+
+After installation, interactive AMD setup offers to open Ghostty, Warp, Zed,
+iTerm, Alfred, Ollama and ChatGPT in sequence. Press Return to start. Leave
+each app open during the check. The script prefers ChatGPT in `~/Applications`
+and skips apps that already finished launching. Planning, piped input and
+the read-only verifier never launch apps. To repeat just this step, run
+
+```zsh
+zsh -f ~/bootstrapmac/scripts/first-launch.zsh
+```
+
+For each closed app the script asks Gatekeeper to assess the cached Homebrew
+disk image when available, checks the app signature and Gatekeeper decision,
+then requests a normal launch. A successful assessment or a process ID alone
+can miss a blocked launch. The script waits up to 60 seconds for macOS to
+report launch completion. It pauses for retry if the app is missing, blocked
+or slow to start. This does not verify sign-in or app-specific setup.
+
+macOS still controls approval. If you see a verification warning, choose
+**Done** and consult [Apple’s guidance](https://support.apple.com/en-us/102445)
+and company policy before deciding whether to approve that specific app in
+**Privacy & Security**. For a failed signature, a malware alert, or unavailable
+approval, stop and contact IT. The script never disables Gatekeeper, removes
+quarantine or approves dialogs. If you stop, rerun the standalone command
+above when ready. Run the main bootstrap again to finish any remaining checks.
+
+### Key recovery and profile selection
+
 The script prompts for the age passphrase locally when recovery is needed. It
 restores missing keys without replacing existing SSH keys, then obtains the
 Chezmoi age identity from password-store as usual. Already restored personal SSH
