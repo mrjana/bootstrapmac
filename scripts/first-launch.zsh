@@ -43,7 +43,7 @@ first_launch() {
   fi
   if [[ "$state" == absent ]]; then
     print "Checking $app"
-    assess_image "$cask"
+    if [[ "$cask" != - ]]; then assess_image "$cask"; fi
     if ! assess_app "$app"; then
       print -u2 "macOS could not verify $app. Check the installer and contact IT."
       return 1
@@ -67,15 +67,10 @@ first_launch() {
 }
 
 launch_suite() {
-  local apps="$1" timeout="$2" cask name app reply
-  local -a alfred=("$apps"/"Alfred "<->.app(N/On))
-  for cask name in ghostty Ghostty warp Warp zed Zed iterm2 iTerm alfred Alfred ollama-app Ollama chatgpt ChatGPT; do
-    app="$apps/$name.app"
-    if [[ "$cask" == chatgpt && -d "$HOME/Applications/ChatGPT.app" ]]; then
-      app="$HOME/Applications/ChatGPT.app"
-    elif [[ "$cask" == alfred && ${#alfred} -gt 0 ]]; then
-      app="$alfred[1]"
-    fi
+  local entries="$1" timeout="$2" entry cask app reply
+  for entry in "${(@f)entries}"; do
+    cask="${entry%%$'\t'*}"
+    app="${entry#*$'\t'}"
     until first_launch "$app" "$cask" "$timeout"; do
       [[ -t 0 ]] || return 1
       print -u2 "Paused at $app. Resolve any macOS prompt before continuing."
@@ -87,13 +82,23 @@ launch_suite() {
 
 if [[ "${ZSH_EVAL_CONTEXT}" == toplevel ]]; then
   set -euo pipefail
-  print "Opening Ghostty, Warp, Zed, iTerm, Alfred, Ollama and ChatGPT in order."
+  if (( $# > 1 )) || [[ -n "${1:-}" && "$1" != --list ]]; then
+    print -u2 "Usage: zsh -f scripts/first-launch.zsh [--list]"
+    exit 2
+  fi
+  entries=$(/usr/bin/python3 "${0:A:h}/brewfile-apps.py")
+  [[ -n "$entries" ]] || { print -u2 "No desktop apps found."; exit 0; }
+  if [[ "${1:-}" == --list ]]; then
+    print -r -- "$entries" | cut -f2
+    exit 0
+  fi
+  print "Opening desktop apps from the active Brewfiles in order."
   print "Leave the apps open until the check finishes. macOS may ask you to confirm."
   print "If verification fails, choose Done and review Privacy & Security or contact IT."
-  if ! launch_suite /Applications 60; then
+  if ! launch_suite "$entries" 60; then
     print -u2 "Stopped before the next app. Resolve the prompt, then retry with:"
     print -u2 "zsh -f ${(q)0:A}"
     exit 1
   fi
-  print "All seven apps finished launching."
+  print "All discovered apps finished launching."
 fi

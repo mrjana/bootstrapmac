@@ -285,7 +285,7 @@ if [[ "$effective_profile" == amd ]] && ! gh auth status --hostname github.com >
 fi
 if [[ "$effective_profile" == amd ]]; then
   if [[ -t 0 ]]; then
-    print "First launch opens Ghostty, Warp, Zed, iTerm, Alfred, Ollama and ChatGPT."
+    print "First launch opens desktop apps from Brewfile casks and Mac App Store entries."
     read -r "answer?Run the guided launch now? [Y/n] "
     if [[ -z "$answer" || "$answer" == [yY] ]]; then
       zsh -f "$bootstrap_dir/scripts/first-launch.zsh"
